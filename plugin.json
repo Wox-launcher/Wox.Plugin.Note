@@ -154,7 +154,10 @@
       "Id": "save_to_notes",
       "Type": "execute",
       "Name": "i18n:plugin_notes_action_save",
-      "Icon": { "ImageType": "relative", "ImageData": "images/app.svg" },
+      "Icon": {
+        "ImageType": "svg",
+        "ImageData": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"var(--wox-theme-icon-color)\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M13.5 6.5l4 4M4 20h4l10.5-10.5a2.83 2.83 0 1 0-4-4L4 16v4z\"/></svg>"
+      },
       "Matcher": { "Types": ["text", "image", "file", "directory"] },
       "Handler": "save_to_notes"
     }

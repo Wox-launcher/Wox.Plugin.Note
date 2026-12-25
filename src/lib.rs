@@ -1,3 +1,4 @@
+mod action_icons;
 mod document;
 mod import;
 mod organization;
@@ -81,6 +82,8 @@ fn open_note_window(
     })
 }
 
+const SAVE_TO_NOTES_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 6.5l4 4M4 20h4l10.5-10.5a2.83 2.83 0 1 0-4-4L4 16v4z"/></svg>"#;
+
 fn icon() -> WoxImage {
     WoxImage::relative_path("images/app.svg")
 }
@@ -115,6 +118,7 @@ fn new_row(ctx: &Context, api: &WoxApi) -> QueryResult {
         .action(ctx, i18n("action_new"), |c, a, _| {
             let _ = open_note_window(c, a, draft(None), OpenAction::None, ExportFormat::Md);
         })
+        .with_icon(WoxImage::svg(action_icons::ADD))
         .with_context_data(ctx_data.clone());
     QueryResult::new(i18n("new"))
         .with_id("notes:new")
@@ -160,6 +164,7 @@ fn note_row(ctx: &Context, api: &WoxApi, entry: &Entry, attachments_root: &str) 
                 let _ = open_note_window(c, a, e, OpenAction::None, ExportFormat::Md);
             }
         })
+        .with_icon(WoxImage::svg(action_icons::OPEN))
         .with_default(true)
         .with_context_data(ctx_data.clone());
 
@@ -180,6 +185,11 @@ fn note_row(ctx: &Context, api: &WoxApi, entry: &Entry, attachments_root: &str) 
                 a.refresh_query(c, refresh);
             },
         )
+        .with_icon(WoxImage::svg(if is_pinned {
+            action_icons::UNSTAR
+        } else {
+            action_icons::STAR
+        }))
         .with_prevent_hide(true)
         .with_context_data(ctx_data.clone());
 
@@ -188,13 +198,18 @@ fn note_row(ctx: &Context, api: &WoxApi, entry: &Entry, attachments_root: &str) 
         .action(ctx, i18n("action_copy_link"), move |c, a, _| {
             a.copy(c, CopyParams::text(note_link(&id_link)));
         })
+        .with_icon(WoxImage::svg(action_icons::LINK))
         .with_context_data(ctx_data.clone());
 
     let mut actions = vec![open_act, pin_act, copy_act];
-    for (fmt, label_key) in [
-        (ExportFormat::Md, "action_export_markdown"),
-        (ExportFormat::Txt, "action_export_text"),
-        (ExportFormat::Html, "action_export_html"),
+    for (fmt, label_key, export_icon) in [
+        (
+            ExportFormat::Md,
+            "action_export_markdown",
+            action_icons::MARKDOWN,
+        ),
+        (ExportFormat::Txt, "action_export_text", action_icons::TEXT),
+        (ExportFormat::Html, "action_export_html", action_icons::HTML),
     ] {
         let id_exp = id.clone();
         let act = api
@@ -203,6 +218,7 @@ fn note_row(ctx: &Context, api: &WoxApi, entry: &Entry, attachments_root: &str) 
                     let _ = open_note_window(c, a, e, OpenAction::Export, fmt);
                 }
             })
+            .with_icon(WoxImage::svg(export_icon))
             .with_context_data(ctx_data.clone());
         actions.push(act);
     }
@@ -214,6 +230,7 @@ fn note_row(ctx: &Context, api: &WoxApi, entry: &Entry, attachments_root: &str) 
                 let _ = open_note_window(c, a, e, OpenAction::Delete, ExportFormat::Md);
             }
         })
+        .with_icon(WoxImage::svg(action_icons::DELETE))
         .with_context_data(ctx_data.clone());
     actions.push(del_act);
 
@@ -504,9 +521,11 @@ impl WoxPlugin for NotePlugin {
             } else {
                 return Ok(QueryResponse::from_results(vec![]));
             }
-            let act = api.action(ctx, i18n("action_save"), move |c, a, _| {
-                let _ = save_capture(c, a, "", &text, &path);
-            });
+            let act = api
+                .action(ctx, i18n("action_save"), move |c, a, _| {
+                    let _ = save_capture(c, a, "", &text, &path);
+                })
+                .with_icon(WoxImage::svg(SAVE_TO_NOTES_SVG));
             return Ok(QueryResponse::from_results(vec![QueryResult::new(i18n("action_save"))
                 .with_icon(icon())
                 .with_actions(vec![act])]));
@@ -583,6 +602,36 @@ mod tests {
     use crate::import::{sha256_hex, ImportCandidate, ImportLookup};
     use crate::sidebar::sidebar_rows;
     use crate::storage::{Group, Note, Placement};
+
+    #[test]
+    fn save_to_notes_shares_the_action_glyph_and_keeps_the_result_logo() {
+        let manifest: Value = serde_json::from_str(include_str!("../plugin.json")).unwrap();
+        let save = manifest["ResultActions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action["Id"] == "save_to_notes")
+            .unwrap();
+        let mut query = Query {
+            query_type: QueryType::Selection,
+            ..Query::default()
+        };
+        query.selection.selection_type = "text".into();
+        query.selection.text = "example".into();
+        let response = NotePlugin
+            .query(&Context::default(), &WoxApi, query)
+            .unwrap();
+        let result = &response.results[0];
+        let action = &result.actions[0];
+
+        assert_eq!(result.icon.image_data, "images/app.svg");
+        assert_eq!(save["Icon"]["ImageType"], "svg");
+        assert_eq!(save["Icon"], serde_json::to_value(&action.icon).unwrap());
+        assert!(action
+            .icon
+            .image_data
+            .contains("var(--wox-theme-icon-color)"));
+    }
 
     #[test]
     fn markdown_roundtrip_and_unicode_spans() {
