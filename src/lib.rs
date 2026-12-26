@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use wox_plugin::{
     export_wox_plugin, Context, CopyParams, GetWidgetSnapshotsOption, GetWidgetSnapshotsResult,
     InitParams, InvokePluginToolHandlerOption, InvokePluginToolHandlerResult, ListDataFilesOption,
-    PluginResult, PluginToolError, Query, QueryResponse, QueryResult, QueryResultRestore,
+    PluginResult, PluginToolError, Query, QueryEmptyState, QueryResponse, QueryResult, QueryResultRestore,
     QueryType, RefreshQueryParam, RestoreQueryResultRequest, ResultActionContext,
     RunWidgetActionOption, RunWidgetActionResult, StatPathOption, WoxApi, WoxImage, WoxPlugin,
     WoxPreview, WoxPreviewType,
@@ -110,6 +110,16 @@ fn save_capture(ctx: &Context, api: &WoxApi, name: &str, text: &str, path: &str)
 
 fn fresh_entry(ctx: &Context, api: &WoxApi, id: &str) -> Result<Entry, String> {
     with_state(|state| state.store.get(ctx, api, id)).ok_or_else(|| "Note no longer exists".to_string())
+}
+
+fn notes_response(search: &str, results: Vec<QueryResult>) -> QueryResponse {
+    if results.is_empty() && search.is_empty() {
+        return QueryResponse::default().with_empty_state(
+            QueryEmptyState::new(i18n("empty")).with_subtitle(i18n("empty_hint")),
+        );
+    }
+    // An empty result list for a search uses Wox's standard "No matches" state.
+    QueryResponse::from_results(results)
 }
 
 fn new_row(ctx: &Context, api: &WoxApi) -> QueryResult {
@@ -551,7 +561,7 @@ impl WoxPlugin for NotePlugin {
             Ok::<_, String>((all_notes, scores, state.store.attachments_root.clone()))
         })?;
 
-        let mut results: Vec<QueryResult> = notes
+        let results = notes
             .iter()
             .filter(|e| scores.as_ref().is_none_or(|s| s.contains_key(&e.note.id)))
             .map(|e| {
@@ -563,15 +573,7 @@ impl WoxPlugin for NotePlugin {
             })
             .collect();
 
-        if results.is_empty() {
-            let mut empty_row = new_row(ctx, api);
-            empty_row.title = i18n("no_results");
-            empty_row.sub_title = i18n("no_results_subtitle");
-            empty_row.identity_key.clear();
-            empty_row.restore = None;
-            results.push(empty_row);
-        }
-        Ok(QueryResponse::from_results(results))
+        Ok(notes_response(&search, results))
     }
 
     fn get_widget_snapshots(
@@ -602,6 +604,23 @@ mod tests {
     use crate::import::{sha256_hex, ImportCandidate, ImportLookup};
     use crate::sidebar::sidebar_rows;
     use crate::storage::{Group, Note, Placement};
+
+    #[test]
+    fn empty_library_has_a_hint_but_unmatched_search_uses_wox_default() {
+        let library = notes_response("", vec![]);
+        assert!(library.results.is_empty());
+        let state = library.empty_state.unwrap();
+        assert_eq!(state.title, i18n("empty"));
+        assert_eq!(state.sub_title, Some(i18n("empty_hint")));
+
+        let search = notes_response("missing", vec![]);
+        assert!(search.results.is_empty());
+        assert!(search.empty_state.is_none());
+
+        let populated = notes_response("", vec![QueryResult::new("Wox")]);
+        assert_eq!(populated.results.len(), 1);
+        assert!(populated.empty_state.is_none());
+    }
 
     #[test]
     fn save_to_notes_shares_the_action_glyph_and_keeps_the_result_logo() {

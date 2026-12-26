@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use wox_plugin::{
     Context, DeleteDataFileOption, ListSettingsOption, LogLevel, MatchStringsOption,
-    SetSettingEdit, SetSettingsOption, WoxApi,
+    MatchStringsResult, SetSettingEdit, SetSettingsOption, WoxApi,
 };
 
 use crate::document::{empty, export_text, from_markdown, make_text_block, title, Document};
@@ -121,6 +121,16 @@ pub fn collect_attachment_ids(doc: &Document) -> HashSet<String> {
         .collect()
 }
 
+fn note_match_scores(result: &MatchStringsResult) -> impl Iterator<Item = Option<i64>> + '_ {
+    // Wox returns only Matches. The SDK defaults the missing Success field to false.
+    result.matches.chunks_exact(2).map(|pair| {
+        let heading = &pair[0];
+        let body = &pair[1];
+        let title_score = heading.matched.then(|| heading.score * 2);
+        title_score.max(body.matched.then_some(body.score))
+    })
+}
+
 impl Store {
     pub fn new(attachments_root: String) -> Self {
         Self {
@@ -167,22 +177,9 @@ impl Store {
                 candidates.push(combined);
             }
             let res = api.match_strings(ctx, MatchStringsOption::new(query, candidates));
-            if !res.success {
-                continue;
-            }
-            for (i, e) in page.iter().enumerate() {
-                let heading = res.matches.get(2 * i);
-                let body = res.matches.get(2 * i + 1);
-                let h_matched = heading.is_some_and(|m| m.matched);
-                let b_matched = body.is_some_and(|m| m.matched);
-                if h_matched || b_matched {
-                    let h_score = if h_matched {
-                        heading.unwrap().score * 2
-                    } else {
-                        0
-                    };
-                    let b_score = if b_matched { body.unwrap().score } else { 0 };
-                    scores.insert(e.note.id.clone(), h_score.max(b_score));
+            for (entry, score) in page.iter().zip(note_match_scores(&res)) {
+                if let Some(score) = score {
+                    scores.insert(entry.note.id.clone(), score);
                 }
             }
         }
@@ -738,4 +735,25 @@ pub fn group_path<'a>(mut parent: &'a str, groups: &'a HashMap<String, Group>) -
     }
     path.reverse();
     path.join(" / ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scores_wox_matches_without_a_success_flag() {
+        let result: MatchStringsResult = serde_json::from_value(serde_json::json!({
+            "Matches": [
+                {"Matched": true, "Score": 7}, {"Matched": true, "Score": 10},
+                {"Matched": false, "Score": 0}, {"Matched": false, "Score": 0},
+                {"Matched": false, "Score": 0}, {"Matched": true, "Score": 5}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            note_match_scores(&result).collect::<Vec<_>>(),
+            [Some(14), None, Some(5)]
+        );
+    }
 }
